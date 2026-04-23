@@ -1,0 +1,510 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 2
+            }
+          ]
+        }
+      },
+      "id": "4d1c8288-5cd9-46b1-945a-3e43fbde5af1",
+      "name": "Nightly Prospector Run",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "jwt",
+        "resource": "account",
+        "operation": "getAll",
+        "returnAll": true,
+        "options": {
+          "fields": "Id,Name,Website,Last_Activity_Date__c,Tier__c,Employee_Count__c,Tech_Stack__c,Funding_Stage__c",
+          "conditionsUi": {
+            "conditionValues": [
+              {
+                "field": "Last_Activity_Date__c",
+                "operation": "<",
+                "value": "={{ $now.minus({ days: 90 }).toFormat(\"yyyy-MM-dd\") }}"
+              },
+              {
+                "field": "Tier__c",
+                "value": "ICP"
+              }
+            ]
+          }
+        }
+      },
+      "id": "940ba161-7748-4f89-928e-ebe40c9c72a4",
+      "name": "Query Stale Accounts",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [
+        464,
+        304
+      ],
+      "credentials": {
+        "salesforceJwtApi": {
+          "id": "PYi0JqEWEL6E0q3R",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.Employee_Count__c }}",
+              "operator": {
+                "type": "string",
+                "operation": "isEmpty"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2e35559e-aea9-4bc9-9740-8e0a2e0d7979",
+      "name": "Need Enrichment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        688,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "domain": "={{ $json.Website }}",
+        "additionalFields": {}
+      },
+      "id": "da83d682-33f6-491b-90f7-dbce819bb2eb",
+      "name": "Enrich Company Data",
+      "type": "n8n-nodes-base.clearbit",
+      "typeVersion": 1,
+      "position": [
+        912,
+        304
+      ],
+      "credentials": {
+        "clearbitApi": {
+          "id": "ZzsVqQGiJc2DWhHU",
+          "name": "Clearbit account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "jwt",
+        "resource": "account",
+        "operation": "update",
+        "accountId": "={{ $(\"Query Stale Accounts\").item.json.Id ?? $(\"Query New Leads\").item.json.Id }}",
+        "updateFields": {
+          "customFieldsUi": {
+            "customFieldsValues": [
+              {
+                "fieldId": "=Employee_Count__c",
+                "value": "={{ $json.metrics?.employees ?? 0 }}"
+              },
+              {
+                "fieldId": "=Tech_Stack__c",
+                "value": "={{ $json.tech?.join(\", \") ?? \"\" }}"
+              },
+              {
+                "fieldId": "=Funding_Stage__c",
+                "value": "={{ $json.funding?.total > 10000000 ? \"Series B+\" : \"Early Stage\" }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "ea7e805f-d987-4d15-8504-5f3f1fae2469",
+      "name": "Update CRM Fields",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [
+        1136,
+        304
+      ],
+      "credentials": {
+        "salesforceJwtApi": {
+          "id": "PYi0JqEWEL6E0q3R",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "pythonNative",
+        "pythonCode": "# AI Lead Scoring Algorithm\n# Scores 0-100 based on ICP fit\n\nitem = _input.item.json\n\n# Initialize score\nscore = 0\n\n# Employee count scoring (0-30 points)\nemployees = item.get('Employee_Count__c', 0)\nif employees >= 200:\n    score += 30\nelif employees >= 100:\n    score += 20\nelif employees >= 50:\n    score += 10\n\n# Tech stack scoring (0-25 points)\ntech_stack = item.get('Tech_Stack__c', '')\nif 'Salesforce' in tech_stack:\n    score += 10\nif 'HubSpot' in tech_stack:\n    score += 10\nif 'Slack' in tech_stack:\n    score += 5\n\n# Funding stage scoring (0-25 points)\nfunding = item.get('Funding_Stage__c', '')\nif 'Series B+' in funding:\n    score += 25\nelif 'Early Stage' in funding:\n    score += 15\n\n# Tier scoring (0-20 points)\ntier = item.get('Tier__c', '')\nif tier == 'ICP':\n    score += 20\n\nreturn {\n    'json': {\n        'Id': item.get('Id'),\n        'Name': item.get('Name', item.get('Company', '')),\n        'AI_Lead_Score__c': min(score, 100),\n        'Score_Reason__c': f\"Employees: {employees}, Tech: {tech_stack}, Funding: {funding}\"\n    }\n}\n"
+      },
+      "id": "022b0f8c-e364-45a1-af3b-57aa5b2084f6",
+      "name": "AI Lead Score Calculator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": []
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "c4483155-77d7-44ab-a9fa-0d156f7e9581",
+      "name": "Pass Through",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1136,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "jwt",
+        "operation": "getAll",
+        "returnAll": true,
+        "options": {
+          "conditionsUi": {
+            "conditionValues": [
+              {
+                "field": "=Statussadsad",
+                "value": "New"
+              }
+            ]
+          },
+          "fields": "Id,Company,Website,Status,Employee_Count__c,Tech_Stack__c,Funding_Stage__c"
+        }
+      },
+      "id": "3e139286-044e-464e-8c7c-62ca67137427",
+      "name": "Query New Leads",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [
+        464,
+        496
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "salesforceJwtApi": {
+          "id": "PYi0JqEWEL6E0q3R",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "jwt",
+        "resource": "account",
+        "operation": "update",
+        "accountId": "={{ $json.Id }}",
+        "updateFields": {
+          "customFieldsUi": {
+            "customFieldsValues": [
+              {
+                "fieldId": "=AI_Lead_Score__c",
+                "value": "={{ $json.AI_Lead_Score__c }}"
+              },
+              {
+                "fieldId": "=Score_Reason__c",
+                "value": "={{ $json.Score_Reason__c }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "4ab7a6ab-2fc7-4a16-acac-3a55c79c7e0b",
+      "name": "Write AI Score to CRM",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [
+        1584,
+        400
+      ],
+      "credentials": {
+        "salesforceJwtApi": {
+          "id": "PYi0JqEWEL6E0q3R",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"AI Lead Score Calculator\").item.json.AI_Lead_Score__c }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              },
+              "rightValue": 70
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e9c28527-5964-4c66-ac14-9f76a95e0234",
+      "name": "Filter Score >= 70",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        1808,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "jwt",
+        "resource": "task",
+        "status": "=Not Startedsddsad",
+        "additionalFields": {
+          "activityDate": "={{ $now.plus({ days: 1 }).toFormat(\"yyyy-MM-dd\") }}",
+          "description": "={{ \"High-value prospect identified. Score: \" + $(\"AI Lead Score Calculator\").item.json.AI_Lead_Score__c + \". Reason: \" + $(\"AI Lead Score Calculator\").item.json.Score_Reason__c }}",
+          "priority": "=High",
+          "subject": "=AI-Scored Outreach",
+          "type": "=Email",
+          "whatId": "={{ $(\"AI Lead Score Calculator\").item.json.Id }}"
+        }
+      },
+      "id": "391dce35-2f31-447c-8182-c6122b68179b",
+      "name": "Create Outreach Task",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [
+        2032,
+        400
+      ],
+      "credentials": {
+        "salesforceJwtApi": {
+          "id": "PYi0JqEWEL6E0q3R",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "jwt",
+        "resource": "opportunity",
+        "name": "={{ $(\"AI Lead Score Calculator\").item.json.Name + \" - AI Sourced\" }}",
+        "closeDate": "={{ $now.plus({ days: 90 }).toFormat(\"yyyy-MM-dd\") }}",
+        "stageName": "=Discovery",
+        "additionalFields": {
+          "accountId": "={{ $(\"AI Lead Score Calculator\").item.json.Id }}",
+          "amount": "={{ $(\"AI Lead Score Calculator\").item.json.AI_Lead_Score__c * 1000 }}",
+          "description": "={{ \"AI-sourced opportunity. Lead score: \" + $(\"AI Lead Score Calculator\").item.json.AI_Lead_Score__c + \"/100. \" + $(\"AI Lead Score Calculator\").item.json.Score_Reason__c }}",
+          "leadSource": "=AI Agent",
+          "nextStep": "Schedule discovery call to understand tech stack integration needs",
+          "probability": "={{ $(\"AI Lead Score Calculator\").item.json.AI_Lead_Score__c }}"
+        }
+      },
+      "id": "4741a83e-80e9-4b4b-b830-32a3435d2c14",
+      "name": "Create Discovery Opportunity",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [
+        2256,
+        400
+      ],
+      "credentials": {
+        "salesforceJwtApi": {
+          "id": "PYi0JqEWEL6E0q3R",
+          "name": "Salesforce account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "=sadsadsad",
+          "mode": "id"
+        },
+        "messageType": "attachment",
+        "attachments": [],
+        "otherOptions": {}
+      },
+      "id": "291e0eea-5c88-4015-ac5a-f41587612e96",
+      "name": "Notify Sales Team",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        2480,
+        400
+      ],
+      "webhookId": "6f2ee112-cc4a-4279-90e4-72c869376948",
+      "credentials": {
+        "slackApi": {
+          "id": "IXUXho0VCWLOlaFZ",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Nightly Prospector Run": {
+      "main": [
+        [
+          {
+            "node": "Query Stale Accounts",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Query New Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Stale Accounts": {
+      "main": [
+        [
+          {
+            "node": "Need Enrichment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need Enrichment?": {
+      "main": [
+        [
+          {
+            "node": "Enrich Company Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pass Through",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Company Data": {
+      "main": [
+        [
+          {
+            "node": "Update CRM Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update CRM Fields": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Score Calculator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Score Calculator": {
+      "main": [
+        [
+          {
+            "node": "Write AI Score to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pass Through": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Score Calculator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query New Leads": {
+      "main": [
+        [
+          {
+            "node": "Need Enrichment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write AI Score to CRM": {
+      "main": [
+        [
+          {
+            "node": "Filter Score >= 70",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Score >= 70": {
+      "main": [
+        [
+          {
+            "node": "Create Outreach Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Outreach Task": {
+      "main": [
+        [
+          {
+            "node": "Create Discovery Opportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Discovery Opportunity": {
+      "main": [
+        [
+          {
+            "node": "Notify Sales Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "39805dd11e7fe6715702fbd28fc9323dc74186641c40f24ab108effdae1fbf56"
+  }
+}
